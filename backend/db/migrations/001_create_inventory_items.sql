@@ -18,34 +18,64 @@ CREATE TABLE item_type_aliases (
     CONSTRAINT item_type_aliases_alias_not_blank CHECK (btrim(alias) <> '')
 );
 
-CREATE TABLE stock_lots (
+CREATE TABLE locations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    parent_id UUID REFERENCES locations(id) ON DELETE RESTRICT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT locations_code_not_blank CHECK (btrim(code) <> ''),
+    CONSTRAINT locations_name_not_blank CHECK (btrim(name) <> '')
+);
+
+CREATE SEQUENCE inventory_sku_sequence START WITH 1;
+
+CREATE TABLE inventory_records (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sku TEXT NOT NULL UNIQUE,
+    record_kind TEXT NOT NULL,
     item_type_id UUID NOT NULL REFERENCES item_types(id) ON DELETE RESTRICT,
     label TEXT NOT NULL,
-    sku TEXT,
-    quantity INTEGER NOT NULL DEFAULT 0,
+    location_id UUID NOT NULL REFERENCES locations(id) ON DELETE RESTRICT,
     attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT stock_lots_label_not_blank CHECK (btrim(label) <> ''),
-    CONSTRAINT stock_lots_sku_not_blank CHECK (sku IS NULL OR btrim(sku) <> ''),
-    CONSTRAINT stock_lots_quantity_non_negative CHECK (quantity >= 0),
-    CONSTRAINT stock_lots_attributes_object CHECK (jsonb_typeof(attributes) = 'object')
+    CONSTRAINT inventory_records_kind CHECK (record_kind IN ('ITEM', 'ASSET')),
+    CONSTRAINT inventory_records_sku_not_blank CHECK (btrim(sku) <> ''),
+    CONSTRAINT inventory_records_label_not_blank CHECK (btrim(label) <> ''),
+    CONSTRAINT inventory_records_attributes_object CHECK (jsonb_typeof(attributes) = 'object')
 );
 
-CREATE TABLE stock_adjustments (
+CREATE TABLE items (
+    inventory_record_id UUID PRIMARY KEY REFERENCES inventory_records(id) ON DELETE RESTRICT,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT items_quantity_non_negative CHECK (quantity >= 0)
+);
+
+CREATE TABLE assets (
+    inventory_record_id UUID PRIMARY KEY REFERENCES inventory_records(id) ON DELETE RESTRICT,
+    rfid_tag TEXT UNIQUE,
+    serial_number TEXT,
+    status TEXT NOT NULL DEFAULT 'AVAILABLE',
+    CONSTRAINT assets_rfid_tag_not_blank CHECK (rfid_tag IS NULL OR btrim(rfid_tag) <> ''),
+    CONSTRAINT assets_status CHECK (status IN ('AVAILABLE', 'CHECKED_OUT', 'REPAIR', 'RETIRED'))
+);
+
+CREATE TABLE item_adjustments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    stock_lot_id UUID NOT NULL REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    item_record_id UUID NOT NULL REFERENCES items(inventory_record_id) ON DELETE RESTRICT,
     delta INTEGER NOT NULL,
     reason TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT stock_adjustments_delta_not_zero CHECK (delta <> 0)
+    CONSTRAINT item_adjustments_delta_not_zero CHECK (delta <> 0)
 );
 
 CREATE INDEX idx_item_types_parent_id ON item_types(parent_id);
-CREATE INDEX idx_stock_lots_item_type_id ON stock_lots(item_type_id);
-CREATE INDEX idx_stock_lots_label ON stock_lots(label);
-CREATE INDEX idx_stock_adjustments_lot_created_at ON stock_adjustments(stock_lot_id, created_at DESC);
+CREATE INDEX idx_locations_parent_id ON locations(parent_id);
+CREATE INDEX idx_inventory_records_item_type_id ON inventory_records(item_type_id);
+CREATE INDEX idx_inventory_records_location_id ON inventory_records(location_id);
+CREATE INDEX idx_inventory_records_label ON inventory_records(label);
+CREATE INDEX idx_item_adjustments_item_created_at ON item_adjustments(item_record_id, created_at DESC);
 
 INSERT INTO item_types (slug, name, parent_id, attributes)
 VALUES
@@ -96,3 +126,6 @@ SELECT id, alias
 FROM item_types
 JOIN (VALUES ('microcontroller-board', 'Arduino board'), ('microcontroller-board', 'development board'), ('usb-cable', 'USB lead'), ('pliers', 'needle-nose pliers')) AS aliases(slug, alias)
 USING (slug);
+
+INSERT INTO locations (code, name)
+VALUES ('HACKERSPACE', 'Hackerspace');

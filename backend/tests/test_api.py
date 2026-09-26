@@ -7,53 +7,67 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 
 
-ITEM_TYPE_ID = UUID("123e4567-e89b-12d3-a456-426614174000")
+TYPE_ID = UUID("123e4567-e89b-12d3-a456-426614174000")
+LOCATION_ID = UUID("123e4567-e89b-12d3-a456-426614174001")
 
 
 class FakeConnection:
     def __init__(self) -> None:
-        self.item_type = {
-            "id": ITEM_TYPE_ID,
-            "slug": "usb-cable",
-            "name": "USB cable",
-            "parent_id": None,
-            "attributes": [],
-            "aliases": [],
-        }
-        self.lots: list[dict] = []
+        self.item_type = {"id": TYPE_ID, "slug": "usb-cable", "name": "USB cable", "parent_id": None, "attributes": [], "aliases": []}
+        self.location = {"id": LOCATION_ID, "code": "HACKERSPACE", "name": "Hackerspace", "parent_id": None}
+        self.records: dict[UUID, dict] = {}
+        self.pending_record: dict | None = None
 
     @asynccontextmanager
     async def transaction(self):
         yield
 
+    def detail(self, record: dict) -> dict:
+        return {key: value for key, value in record.items() if key != "kind"} | {"item_type_name": self.item_type["name"], "location_name": self.location["name"]}
+
     async def fetch(self, query: str):
         if "FROM item_types" in query:
             return [self.item_type]
-        return [{**lot, "item_type_name": self.item_type["name"]} for lot in self.lots]
-
-    async def fetchrow(self, query: str, *params):
-        if "INSERT INTO stock_lots" in query:
-            item_type_id, label, sku, quantity, attributes = params
-            if item_type_id != ITEM_TYPE_ID:
-                return None
-            now = datetime.now(UTC)
-            row = {"id": uuid4(), "item_type_id": item_type_id, "label": label, "sku": sku, "quantity": quantity, "attributes": attributes, "created_at": now, "updated_at": now}
-            self.lots.append(row)
-            return row
-        stock_lot_id, delta = params
-        row = next((lot for lot in self.lots if lot["id"] == stock_lot_id), None)
-        if row is None or row["quantity"] + delta < 0:
-            return None
-        row["quantity"] += delta
-        row["updated_at"] = datetime.now(UTC)
-        return row
+        if "FROM locations" in query:
+            return [self.location]
+        kind = "ASSET" if "record_kind = 'ASSET'" in query else "ITEM"
+        return [self.detail(record) for record in self.records.values() if record["kind"] == kind]
 
     async def fetchval(self, query: str, value):
-        if "SELECT name FROM item_types" in query:
-            return self.item_type["name"] if value == ITEM_TYPE_ID else None
-        return 1 if any(lot["id"] == value for lot in self.lots) else None
+        if "FROM item_types" in query:
+            return 1 if value == TYPE_ID else None
+        if "FROM locations" in query:
+            return 1 if value == LOCATION_ID else None
+        return 1 if value in self.records and self.records[value]["kind"] == "ITEM" else None
+
+    async def fetchrow(self, query: str, *params):
+        if "INSERT INTO inventory_records" in query:
+            item_type_id, label, location_id, attributes = params
+            record_id = uuid4()
+            self.pending_record = {"id": record_id, "sku": "ITM-000001" if "'ITEM'" in query else "AST-000002", "kind": "ITEM" if "'ITEM'" in query else "ASSET", "item_type_id": item_type_id, "label": label, "location_id": location_id, "attributes": attributes, "created_at": datetime.now(UTC), "updated_at": datetime.now(UTC)}
+            self.records[record_id] = self.pending_record
+            return {"id": record_id}
+        if "UPDATE items" in query:
+            record_id, delta = params
+            record = self.records.get(record_id)
+            if record is None or record["kind"] != "ITEM" or record["quantity"] + delta < 0:
+                return None
+            record["quantity"] += delta
+            return {"inventory_record_id": record_id}
+        if "WHERE assets.rfid_tag" in query:
+            record = next((record for record in self.records.values() if record.get("rfid_tag") == params[0]), None)
+            return self.detail(record) if record else None
+        record = self.records.get(params[0])
+        return self.detail(record) if record else None
 
     async def execute(self, query: str, *params):
+        if "INSERT INTO items" in query:
+            self.records[params[0]]["quantity"] = params[1]
+        elif "INSERT INTO assets" in query:
+            record = self.records[params[0]]
+            record["rfid_tag"] = params[1]
+            record["serial_number"] = params[2]
+            record["status"] = "AVAILABLE"
         return "INSERT 0 1"
 
 
@@ -77,26 +91,22 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-def test_creates_and_adjusts_stock_lot() -> None:
+def test_items_have_global_skus_and_adjustments() -> None:
     with client() as test_client:
-        item_types = test_client.get("/api/item-types")
-        assert item_types.status_code == 200
-        assert item_types.json()[0]["name"] == "USB cable"
-
-        created = test_client.post("/api/stock-lots", json={"item_type_id": str(ITEM_TYPE_ID), "label": "Unknown USB-A to USB-B cable", "quantity": 3})
+        created = test_client.post("/api/items", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "USB cable", "quantity": 3})
         assert created.status_code == 201
-        assert created.json()["quantity"] == 3
-
-        adjusted = test_client.post(f"/api/stock-lots/{created.json()['id']}/adjustments", json={"delta": -2, "reason": "Workshop use"})
-        assert adjusted.status_code == 200
+        assert created.json()["sku"] == "ITM-000001"
+        adjusted = test_client.post(f"/api/items/{created.json()['id']}/adjustments", json={"delta": -2})
         assert adjusted.json()["quantity"] == 1
-        assert test_client.get("/api/stock-lots").json()[0]["label"] == "Unknown USB-A to USB-B cable"
+        assert test_client.post(f"/api/items/{created.json()['id']}/adjustments", json={"delta": -2}).status_code == 409
 
 
-def test_rejects_invalid_and_insufficient_adjustments() -> None:
+def test_assets_allow_missing_rfid_and_support_rfid_lookup() -> None:
     with client() as test_client:
-        assert test_client.post("/api/stock-lots", json={"item_type_id": str(ITEM_TYPE_ID), "label": "  "}).status_code == 422
-        assert test_client.post("/api/stock-lots/123e4567-e89b-12d3-a456-426614174001/adjustments", json={"delta": 1}).status_code == 404
+        asset = test_client.post("/api/assets", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "USB tester"})
+        assert asset.status_code == 201
+        assert asset.json()["sku"] == "AST-000002"
+        assert asset.json()["rfid_tag"] is None
 
-        created = test_client.post("/api/stock-lots", json={"item_type_id": str(ITEM_TYPE_ID), "label": "Cable", "quantity": 1})
-        assert test_client.post(f"/api/stock-lots/{created.json()['id']}/adjustments", json={"delta": -2}).status_code == 409
+        tagged = test_client.post("/api/assets", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "Tagged tester", "rfid_tag": "E200001"})
+        assert test_client.get("/api/assets/by-rfid/E200001").json()["id"] == tagged.json()["id"]

@@ -1,10 +1,13 @@
-export type ItemType = { id: string; slug: string; name: string; parent_id: string | null; attributes: Record<string, unknown>[]; aliases: string[] };
-export type StockLot = { id: string; item_type_id: string; item_type_name: string; label: string; sku: string | null; quantity: number; attributes: Record<string, unknown>; created_at: string; updated_at: string };
-
+export type ItemType = { id: string; name: string; parent_id: string | null };
+export type Location = { id: string; name: string };
+export type Item = { id: string; sku: string; item_type_name: string; label: string; location_name: string; quantity: number };
+export type Asset = { id: string; sku: string; item_type_name: string; label: string; location_name: string; rfid_tag: string | null };
 const apiBase = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
-const readError = async (response: Response) => { try { const payload = (await response.json()) as { detail?: string }; return payload.detail || response.statusText; } catch { return response.statusText; } };
-
-export const listItemTypes = async (): Promise<ItemType[]> => { const response = await fetch(`${apiBase}/item-types`); if (!response.ok) throw new Error(await readError(response)); return response.json() as Promise<ItemType[]>; };
-export const listStockLots = async (signal?: AbortSignal): Promise<StockLot[]> => { const response = await fetch(`${apiBase}/stock-lots`, { signal }); if (!response.ok) throw new Error(await readError(response)); return response.json() as Promise<StockLot[]>; };
-export const createStockLot = async (input: { itemTypeId: string; label: string; sku?: string; quantity: number }): Promise<StockLot> => { const response = await fetch(`${apiBase}/stock-lots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_type_id: input.itemTypeId, label: input.label, sku: input.sku || null, quantity: input.quantity }) }); if (!response.ok) throw new Error(await readError(response)); return response.json() as Promise<StockLot>; };
-export const adjustStockLot = async (id: string, delta: number): Promise<StockLot> => { const response = await fetch(`${apiBase}/stock-lots/${encodeURIComponent(id)}/adjustments`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delta }) }); if (!response.ok) throw new Error(await readError(response)); return response.json() as Promise<StockLot>; };
+const request = async <T>(path: string, init?: RequestInit) => { const response = await fetch(`${apiBase}${path}`, init); if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || response.statusText); } return response.json() as Promise<T>; };
+export const listItemTypes = () => request<ItemType[]>("/item-types");
+export const listLocations = () => request<Location[]>("/locations");
+export const listItems = () => request<Item[]>("/items");
+export const listAssets = () => request<Asset[]>("/assets");
+export const createItem = (input: { itemTypeId: string; locationId: string; label: string; quantity: number }) => request<Item>("/items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_type_id: input.itemTypeId, location_id: input.locationId, label: input.label, quantity: input.quantity }) });
+export const adjustItem = (id: string, delta: number) => request<Item>(`/items/${id}/adjustments`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delta }) });
+export const createAsset = (input: { itemTypeId: string; locationId: string; label: string; rfid?: string }) => request<Asset>("/assets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_type_id: input.itemTypeId, location_id: input.locationId, label: input.label, rfid_tag: input.rfid || null }) });

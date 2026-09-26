@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Minus, PackagePlus, Plus, RefreshCw } from "lucide-react";
-import { adjustStockLot, createStockLot, listItemTypes, listStockLots, type ItemType, type StockLot } from "./api";
+import { Box, Minus, PackagePlus, Plus, Radio, RefreshCw } from "lucide-react";
+import { adjustItem, createAsset, createItem, listAssets, listItemTypes, listItems, listLocations, type Asset, type Item, type ItemType, type Location } from "./api";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,52 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const App = () => {
-  const [itemTypes, setItemTypes] = useState<ItemType[]>([]);
-  const [lots, setLots] = useState<StockLot[]>([]);
-  const [itemTypeId, setItemTypeId] = useState("");
-  const [label, setLabel] = useState("");
-  const [sku, setSku] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [adjustingId, setAdjustingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadData = async (signal?: AbortSignal) => {
-    setLoading(true); setError(null);
-    try {
-      const [types, stockLots] = await Promise.all([listItemTypes(), listStockLots(signal)]);
-      setItemTypes(types); setLots(stockLots);
-      setItemTypeId((current) => current || types.find((type) => type.parent_id !== null)?.id || "");
-    } catch (cause) { if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Unable to load inventory."); }
-    finally { if (!signal?.aborted) setLoading(false); }
-  };
-
-  useEffect(() => { const controller = new AbortController(); void loadData(controller.signal); return () => controller.abort(); }, []);
-
-  const createLot = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsedQuantity = Number(quantity);
-    if (!itemTypeId || !label.trim() || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) { setError("Select a type, enter a label, and use a whole quantity of at least 1."); return; }
-    setSaving(true); setError(null);
-    try { const lot = await createStockLot({ itemTypeId, label: label.trim(), sku: sku.trim() || undefined, quantity: parsedQuantity }); setLots((current) => [...current, lot].sort((a, b) => a.item_type_name.localeCompare(b.item_type_name) || a.label.localeCompare(b.label))); setLabel(""); setSku(""); setQuantity("1"); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add inventory."); }
-    finally { setSaving(false); }
-  };
-
-  const adjustLot = async (lot: StockLot, delta: 1 | -1) => {
-    setAdjustingId(lot.id); setError(null);
-    try { const updated = await adjustStockLot(lot.id, delta); setLots((current) => current.map((currentLot) => currentLot.id === updated.id ? updated : currentLot)); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to adjust quantity."); }
-    finally { setAdjustingId(null); }
-  };
-
-  const childTypes = itemTypes.filter((type) => type.parent_id !== null);
-  return <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
-    <section className="rounded-xl bg-primary px-6 py-10 text-primary-foreground shadow-lg sm:px-10"><div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between"><div className="max-w-2xl"><p className="mb-2 text-xs font-bold uppercase tracking-[.16em] text-primary-foreground/70">Donation Operations</p><h1 className="font-serif text-4xl tracking-tight sm:text-5xl">Inventory catalog</h1><p className="mt-3 text-primary-foreground/75">Track donated stock by useful generic type, even when the exact product is unknown.</p></div><div className="w-fit border border-primary-foreground/30 px-5 py-3 text-center"><strong className="block text-3xl font-semibold">{lots.reduce((total, lot) => total + lot.quantity, 0)}</strong><span className="text-xs uppercase tracking-wider text-primary-foreground/70">items in stock</span></div></div></section>
-    <section className="mt-6 grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
-      <Card className="h-fit"><CardHeader><p className="text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">Intake</p><CardTitle>Add stock lot</CardTitle></CardHeader><CardContent><form className="space-y-5" onSubmit={createLot}><label className="grid gap-2 text-sm font-medium">Item type<Select value={itemTypeId} onValueChange={setItemTypeId} disabled={saving || loading}><SelectTrigger><SelectValue placeholder="Choose a type" /></SelectTrigger><SelectContent>{childTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent></Select></label><label className="grid gap-2 text-sm font-medium">Label<Input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Unknown USB-A to USB-B cable" disabled={saving} /></label><label className="grid gap-2 text-sm font-medium">SKU <span className="font-normal text-muted-foreground">optional</span><Input value={sku} onChange={(event) => setSku(event.target.value)} placeholder="Optional local or manufacturer SKU" disabled={saving} /></label><label className="grid gap-2 text-sm font-medium">Starting quantity<Input type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} disabled={saving} /></label><Button className="w-full" type="submit" disabled={saving || loading}><PackagePlus className="mr-2 h-4 w-4" />{saving ? "Adding stock..." : "Add stock"}</Button></form></CardContent></Card>
-      <Card><CardHeader className="flex-row items-end justify-between space-y-0"><div><p className="mb-2 text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">Current inventory</p><CardTitle>Stock lots</CardTitle></div><Button variant="outline" size="sm" type="button" onClick={() => void loadData()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button></CardHeader><CardContent>{error ? <Alert variant="destructive" className="mb-4">{error}</Alert> : null}{loading ? <p className="py-8 text-sm text-muted-foreground">Loading inventory...</p> : null}{!loading && !error && lots.length === 0 ? <p className="py-8 text-sm text-muted-foreground">No stock lots have been added yet.</p> : null}{!loading && lots.length > 0 ? <Table><TableHeader><TableRow><TableHead className="pl-0">Item</TableHead><TableHead>Type</TableHead><TableHead>SKU</TableHead><TableHead>Quantity</TableHead><TableHead className="pr-0 text-right">Adjust</TableHead></TableRow></TableHeader><TableBody>{lots.map((lot) => <TableRow key={lot.id}><TableCell className="pl-0 font-semibold">{lot.label}</TableCell><TableCell className="text-muted-foreground">{lot.item_type_name}</TableCell><TableCell className="font-mono text-xs text-muted-foreground">{lot.sku || "-"}</TableCell><TableCell className="font-medium">{lot.quantity}</TableCell><TableCell className="pr-0"><div className="ml-auto flex w-fit gap-2"><Button aria-label={`Increase ${lot.label}`} size="sm" type="button" onClick={() => void adjustLot(lot, 1)} disabled={adjustingId === lot.id}><Plus className="h-4 w-4" /></Button><Button aria-label={`Decrease ${lot.label}`} variant="destructive" size="sm" type="button" onClick={() => void adjustLot(lot, -1)} disabled={adjustingId === lot.id || lot.quantity === 0}><Minus className="h-4 w-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table> : null}</CardContent></Card>
-    </section>
-  </main>;
+  const [mode, setMode] = useState<"items" | "assets">("items"); const [types, setTypes] = useState<ItemType[]>([]); const [locations, setLocations] = useState<Location[]>([]); const [items, setItems] = useState<Item[]>([]); const [assets, setAssets] = useState<Asset[]>([]); const [typeId, setTypeId] = useState(""); const [locationId, setLocationId] = useState(""); const [label, setLabel] = useState(""); const [quantity, setQuantity] = useState("1"); const [rfid, setRfid] = useState(""); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(true);
+  const load = async () => { setLoading(true); try { const [t, l, i, a] = await Promise.all([listItemTypes(), listLocations(), listItems(), listAssets()]); setTypes(t); setLocations(l); setItems(i); setAssets(a); setTypeId((v) => v || t.find((x) => x.parent_id)?.id || ""); setLocationId((v) => v || l[0]?.id || ""); } catch (e) { setError(e instanceof Error ? e.message : "Unable to load inventory."); } finally { setLoading(false); } };
+  useEffect(() => { void load(); }, []);
+  const submit = async (event: FormEvent) => { event.preventDefault(); const qty = Number(quantity); if (!typeId || !locationId || !label.trim() || (mode === "items" && (!Number.isInteger(qty) || qty < 1))) { setError("Choose a type and location, then enter a label."); return; } try { if (mode === "items") { const item = await createItem({ itemTypeId: typeId, locationId, label: label.trim(), quantity: qty }); setItems((current) => [...current, item]); } else { const asset = await createAsset({ itemTypeId: typeId, locationId, label: label.trim(), rfid: rfid.trim() || undefined }); setAssets((current) => [...current, asset]); } setLabel(""); setRfid(""); setQuantity("1"); } catch (e) { setError(e instanceof Error ? e.message : "Unable to save."); } };
+  const adjust = async (item: Item, delta: 1 | -1) => { try { const updated = await adjustItem(item.id, delta); setItems((current) => current.map((x) => x.id === updated.id ? updated : x)); } catch (e) { setError(e instanceof Error ? e.message : "Unable to adjust."); } };
+  const leafTypes = types.filter((type) => type.parent_id); const rows = mode === "items" ? items : assets;
+  return <main className="mx-auto max-w-7xl p-5 sm:p-8"><section className="rounded-xl bg-primary p-8 text-primary-foreground"><p className="text-xs font-bold uppercase tracking-widest text-primary-foreground/70">Hackerspace Operations</p><h1 className="mt-2 font-serif text-4xl">Inventory catalog</h1><p className="mt-3 text-primary-foreground/75">Items are counted; assets have their own system SKU and optional RFID tag.</p></section><section className="mt-6 grid gap-6 lg:grid-cols-[360px_1fr]"><Card><CardHeader><div className="flex gap-2"><Button size="sm" variant={mode === "items" ? "default" : "outline"} onClick={() => setMode("items")}><Box className="mr-2 h-4 w-4" />Items</Button><Button size="sm" variant={mode === "assets" ? "default" : "outline"} onClick={() => setMode("assets")}><Radio className="mr-2 h-4 w-4" />Assets</Button></div><CardTitle>Add {mode === "items" ? "item" : "asset"}</CardTitle></CardHeader><CardContent><form className="space-y-4" onSubmit={submit}><Select value={typeId} onValueChange={setTypeId}><SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger><SelectContent>{leafTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent></Select><Select value={locationId} onValueChange={setLocationId}><SelectTrigger><SelectValue placeholder="Location" /></SelectTrigger><SelectContent>{locations.map((location) => <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>)}</SelectContent></Select><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Description" />{mode === "items" ? <Input type="number" min="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} /> : <Input value={rfid} onChange={(e) => setRfid(e.target.value)} placeholder="RFID tag (optional)" />}<Button className="w-full"><PackagePlus className="mr-2 h-4 w-4" />Add {mode === "items" ? "item" : "asset"}</Button></form></CardContent></Card><Card><CardHeader className="flex-row items-end justify-between space-y-0"><CardTitle>{mode === "items" ? "Counted items" : "Assets"}</CardTitle><Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button></CardHeader><CardContent>{error ? <Alert variant="destructive" className="mb-4">{error}</Alert> : null}<Table><TableHeader><TableRow><TableHead>Label</TableHead><TableHead>SKU</TableHead><TableHead>Location</TableHead><TableHead>{mode === "items" ? "Qty" : "RFID"}</TableHead><TableHead /></TableRow></TableHeader><TableBody>{rows.map((row) => <TableRow key={row.id}><TableCell><strong>{row.label}</strong><span className="block text-xs text-muted-foreground">{row.item_type_name}</span></TableCell><TableCell className="font-mono text-xs">{row.sku}</TableCell><TableCell>{row.location_name}</TableCell><TableCell>{mode === "items" ? (row as Item).quantity : (row as Asset).rfid_tag || "Unassigned"}</TableCell><TableCell>{mode === "items" ? <div className="flex gap-2"><Button size="sm" onClick={() => void adjust(row as Item, 1)}><Plus className="h-4 w-4" /></Button><Button size="sm" variant="destructive" disabled={(row as Item).quantity === 0} onClick={() => void adjust(row as Item, -1)}><Minus className="h-4 w-4" /></Button></div> : null}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card></section></main>;
 };

@@ -1,6 +1,6 @@
 # Donation Inventory
 
-A small inventory system for tracking donated stock lots by generic item type, optional SKU, and quantity.
+A hackerspace inventory system for counted items and individually identified assets. Both use globally unique system SKUs, generic item types, and locations; assets may optionally have RFID tags.
 
 ## Run locally
 
@@ -21,9 +21,10 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --watc
 ## API
 
 - `GET /api/item-types` lists the seeded generic item taxonomy.
-- `GET /api/stock-lots` lists stocked donations.
-- `POST /api/stock-lots` creates a typed lot with an optional SKU.
-- `POST /api/stock-lots/{id}/adjustments` records a positive or negative quantity adjustment.
+- `GET /api/locations` lists inventory locations.
+- `GET` and `POST /api/items` manage counted stock; `POST /api/items/{id}/adjustments` changes quantity.
+- `GET` and `POST /api/assets` manage individually identified assets.
+- `GET /api/assets/by-rfid/{rfid_tag}` retrieves an asset by RFID tag.
 - `GET /api/healthz` reports backend health.
 
 ## Database migrations
