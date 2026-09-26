@@ -1,8 +1,6 @@
 export type InventoryItem = {
-  id: string;
   sku: string;
-  condition: string;
-  created_at: string;
+  quantity: number;
 };
 
 const apiBase = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
@@ -22,17 +20,18 @@ export const listItems = async (signal?: AbortSignal): Promise<InventoryItem[]> 
   return response.json() as Promise<InventoryItem[]>;
 };
 
-export const createItem = async (sku: string, condition: string): Promise<InventoryItem> => {
+export const createItem = async (sku: string, quantity: number): Promise<InventoryItem> => {
   const response = await fetch(`${apiBase}/items`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ sku, condition }),
+    body: JSON.stringify({ sku, quantity }),
   });
   if (!response.ok) throw new Error(await readError(response));
   return response.json() as Promise<InventoryItem>;
 };
 
-export const deleteItem = async (id: string): Promise<void> => {
-  const response = await fetch(`${apiBase}/items/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const decreaseItem = async (sku: string, quantity: number): Promise<InventoryItem> => {
+  const response = await fetch(`${apiBase}/items/${encodeURIComponent(sku)}?quantity=${quantity}`, { method: "DELETE" });
   if (!response.ok) throw new Error(await readError(response));
+  return response.json() as Promise<InventoryItem>;
 };

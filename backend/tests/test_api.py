@@ -1,6 +1,4 @@
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
-from uuid import UUID
 
 from fastapi.testclient import TestClient
 
@@ -9,27 +7,27 @@ from app.main import create_app
 
 class FakeConnection:
     def __init__(self) -> None:
-        self.rows: list[dict] = []
+        self.rows: list[dict[str, int | str]] = []
 
-    async def fetch(self, query: str):
+    async def fetch(self, query: str) -> list[dict[str, int | str]]:
         return self.rows
 
-    async def fetchrow(self, query: str, sku: str, condition: str):
-        row = {
-            "id": UUID("123e4567-e89b-12d3-a456-426614174000"),
-            "sku": sku,
-            "condition": condition,
-            "created_at": datetime(2026, 1, 1, tzinfo=UTC),
-        }
-        self.rows.append(row)
+    async def fetchrow(self, query: str, sku: str, quantity: int) -> dict[str, int | str] | None:
+        row = next((row for row in self.rows if row["sku"] == sku), None)
+        if "INSERT" in query:
+            if row is None:
+                row = {"sku": sku, "quantity": quantity}
+                self.rows.append(row)
+            else:
+                row["quantity"] = int(row["quantity"]) + quantity
+            return row
+        if row is None or int(row["quantity"]) < quantity:
+            return None
+        row["quantity"] = int(row["quantity"]) - quantity
         return row
 
-    async def execute(self, query: str, item_id: UUID):
-        for row in self.rows:
-            if row["id"] == item_id:
-                self.rows.remove(row)
-                return "DELETE 1"
-        return "DELETE 0"
+    async def fetchval(self, query: str, sku: str) -> int | None:
+        return 1 if any(row["sku"] == sku for row in self.rows) else None
 
 
 class FakePool:
@@ -41,36 +39,35 @@ class FakePool:
         yield self.connection
 
 
+@asynccontextmanager
+async def no_lifespan():
+    yield
+
+
 def client() -> TestClient:
-    app = create_app(lifespan_context=lambda _: _no_lifespan())
+    app = create_app(lifespan_context=lambda _: no_lifespan())
     app.state.pool = FakePool()
     return TestClient(app)
 
 
-@asynccontextmanager
-async def _no_lifespan():
-    yield
-
-
-def test_create_list_and_delete_item() -> None:
+def test_adds_and_decreases_sku_quantity() -> None:
     with client() as test_client:
-        created = test_client.post("/api/items", json={"sku": "DON-001", "condition": "Good"})
-        assert created.status_code == 201
-        assert created.json()["sku"] == "DON-001"
+        assert test_client.post("/api/items", json={"sku": "DON-001", "quantity": 3}).json() == {"sku": "DON-001", "quantity": 3}
+        assert test_client.post("/api/items", json={"sku": "DON-001", "quantity": 2}).json() == {"sku": "DON-001", "quantity": 5}
 
-        listed = test_client.get("/api/items")
-        assert listed.status_code == 200
-        assert len(listed.json()) == 1
+        decreased = test_client.delete("/api/items/DON-001?quantity=4")
+        assert decreased.status_code == 200
+        assert decreased.json() == {"sku": "DON-001", "quantity": 1}
 
-        deleted = test_client.delete(f"/api/items/{created.json()['id']}")
-        assert deleted.status_code == 204
-        assert test_client.get("/api/items").json() == []
+        assert test_client.delete("/api/items/DON-001").json() == {"sku": "DON-001", "quantity": 0}
+        assert test_client.get("/api/items").json() == [{"sku": "DON-001", "quantity": 0}]
 
 
-def test_rejects_blank_fields_and_missing_item() -> None:
+def test_rejects_invalid_and_insufficient_quantities() -> None:
     with client() as test_client:
-        invalid = test_client.post("/api/items", json={"sku": "  ", "condition": ""})
-        assert invalid.status_code == 422
+        assert test_client.post("/api/items", json={"sku": "  "}).status_code == 422
+        assert test_client.post("/api/items", json={"sku": "DON-001", "quantity": 0}).status_code == 422
+        assert test_client.delete("/api/items/DON-404").status_code == 404
 
-        missing = test_client.delete("/api/items/123e4567-e89b-12d3-a456-426614174001")
-        assert missing.status_code == 404
+        test_client.post("/api/items", json={"sku": "DON-001"})
+        assert test_client.delete("/api/items/DON-001?quantity=2").status_code == 409

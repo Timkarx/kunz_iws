@@ -1,6 +1,6 @@
 # Donation Inventory
 
-A small inventory system for tracking individual donated items. Records have a generated UUID, a SKU that may be shared by multiple items, and a free-form condition.
+A small inventory system for tracking donated inventory by unique SKU and quantity.
 
 ## Run locally
 
@@ -21,8 +21,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --watc
 ## API
 
 - `GET /api/items` lists individual inventory records.
-- `POST /api/items` creates a record from `{ "sku": "DON-001", "condition": "Good" }`.
-- `DELETE /api/items/{id}` removes a record.
+- `POST /api/items` adds quantity to a SKU, for example `{ "sku": "DON-001", "quantity": 3 }`.
+- `DELETE /api/items/{sku}?quantity=2` decreases a SKU quantity. SKU records remain when quantity reaches zero.
 - `GET /api/healthz` reports backend health.
 
 ## Database migrations
