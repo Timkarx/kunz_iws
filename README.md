@@ -1,6 +1,6 @@
 # Donation Inventory
 
-A small inventory system for tracking donated inventory by unique SKU and quantity.
+A small inventory system for tracking donated stock lots by generic item type, optional SKU, and quantity.
 
 ## Run locally
 
@@ -20,9 +20,10 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --watc
 
 ## API
 
-- `GET /api/items` lists individual inventory records.
-- `POST /api/items` adds quantity to a SKU, for example `{ "sku": "DON-001", "quantity": 3 }`.
-- `DELETE /api/items/{sku}?quantity=2` decreases a SKU quantity. SKU records remain when quantity reaches zero.
+- `GET /api/item-types` lists the seeded generic item taxonomy.
+- `GET /api/stock-lots` lists stocked donations.
+- `POST /api/stock-lots` creates a typed lot with an optional SKU.
+- `POST /api/stock-lots/{id}/adjustments` records a positive or negative quantity adjustment.
 - `GET /api/healthz` reports backend health.
 
 ## Database migrations

@@ -1,6 +1,98 @@
-CREATE TABLE inventory_items (
-    sku TEXT PRIMARY KEY,
-    quantity INTEGER NOT NULL DEFAULT 0,
-    CONSTRAINT inventory_items_quantity_non_negative CHECK (quantity >= 0),
-    CONSTRAINT inventory_items_sku_not_blank CHECK (btrim(sku) <> '')
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE item_types (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    parent_id UUID REFERENCES item_types(id) ON DELETE RESTRICT,
+    attributes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    CONSTRAINT item_types_slug_not_blank CHECK (btrim(slug) <> ''),
+    CONSTRAINT item_types_name_not_blank CHECK (btrim(name) <> ''),
+    CONSTRAINT item_types_attributes_array CHECK (jsonb_typeof(attributes) = 'array')
 );
+
+CREATE TABLE item_type_aliases (
+    item_type_id UUID NOT NULL REFERENCES item_types(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL,
+    PRIMARY KEY (item_type_id, alias),
+    CONSTRAINT item_type_aliases_alias_not_blank CHECK (btrim(alias) <> '')
+);
+
+CREATE TABLE stock_lots (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    item_type_id UUID NOT NULL REFERENCES item_types(id) ON DELETE RESTRICT,
+    label TEXT NOT NULL,
+    sku TEXT,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT stock_lots_label_not_blank CHECK (btrim(label) <> ''),
+    CONSTRAINT stock_lots_sku_not_blank CHECK (sku IS NULL OR btrim(sku) <> ''),
+    CONSTRAINT stock_lots_quantity_non_negative CHECK (quantity >= 0),
+    CONSTRAINT stock_lots_attributes_object CHECK (jsonb_typeof(attributes) = 'object')
+);
+
+CREATE TABLE stock_adjustments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    stock_lot_id UUID NOT NULL REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    delta INTEGER NOT NULL,
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT stock_adjustments_delta_not_zero CHECK (delta <> 0)
+);
+
+CREATE INDEX idx_item_types_parent_id ON item_types(parent_id);
+CREATE INDEX idx_stock_lots_item_type_id ON stock_lots(item_type_id);
+CREATE INDEX idx_stock_lots_label ON stock_lots(label);
+CREATE INDEX idx_stock_adjustments_lot_created_at ON stock_adjustments(stock_lot_id, created_at DESC);
+
+INSERT INTO item_types (slug, name, parent_id, attributes)
+VALUES
+    ('electronic-components', 'Electronic components', NULL, '[]'),
+    ('boards-computers', 'Boards and computers', NULL, '[]'),
+    ('motors-motion', 'Motors and motion', NULL, '[]'),
+    ('cables-connectors', 'Cables and connectors', NULL, '[]'),
+    ('power', 'Power', NULL, '[]'),
+    ('tools', 'Tools', NULL, '[]'),
+    ('mechanical', 'Mechanical', NULL, '[]');
+
+INSERT INTO item_types (slug, name, parent_id, attributes)
+SELECT child.slug, child.name, parent.id, child.attributes::jsonb
+FROM (
+    VALUES
+        ('resistor', 'Resistor', 'electronic-components', '[{"key":"resistance","type":"number","unit":"ohm"},{"key":"power_rating","type":"number","unit":"W"}]'),
+        ('capacitor', 'Capacitor', 'electronic-components', '[{"key":"capacitance","type":"number","unit":"F"},{"key":"voltage_rating","type":"number","unit":"V"}]'),
+        ('diode', 'Diode', 'electronic-components', '[{"key":"forward_voltage","type":"number","unit":"V"}]'),
+        ('led', 'LED', 'electronic-components', '[{"key":"color","type":"text"},{"key":"forward_voltage","type":"number","unit":"V"}]'),
+        ('switch', 'Switch', 'electronic-components', '[{"key":"switch_type","type":"text"}]'),
+        ('sensor', 'Sensor', 'electronic-components', '[{"key":"sensor_type","type":"text"}]'),
+        ('microcontroller-board', 'Microcontroller board', 'boards-computers', '[{"key":"processor","type":"text"},{"key":"voltage","type":"number","unit":"V"}]'),
+        ('single-board-computer', 'Single-board computer', 'boards-computers', '[{"key":"processor","type":"text"},{"key":"memory","type":"number","unit":"GB"}]'),
+        ('breadboard', 'Breadboard', 'boards-computers', '[{"key":"tie_points","type":"number"}]'),
+        ('dc-motor', 'DC motor', 'motors-motion', '[{"key":"voltage","type":"number","unit":"V"},{"key":"speed","type":"number","unit":"rpm"}]'),
+        ('stepper-motor', 'Stepper motor', 'motors-motion', '[{"key":"step_angle","type":"number","unit":"degree"}]'),
+        ('servo-motor', 'Servo motor', 'motors-motion', '[{"key":"voltage","type":"number","unit":"V"},{"key":"torque","type":"number","unit":"kg-cm"}]'),
+        ('usb-cable', 'USB cable', 'cables-connectors', '[{"key":"connector_a","type":"text"},{"key":"connector_b","type":"text"},{"key":"length","type":"number","unit":"m"}]'),
+        ('ethernet-cable', 'Ethernet cable', 'cables-connectors', '[{"key":"length","type":"number","unit":"m"},{"key":"category","type":"text"}]'),
+        ('jumper-wire', 'Jumper wire', 'cables-connectors', '[{"key":"connector_type","type":"text"},{"key":"length","type":"number","unit":"m"}]'),
+        ('ac-dc-adapter', 'AC/DC adapter', 'power', '[{"key":"output_voltage","type":"number","unit":"V"},{"key":"output_current","type":"number","unit":"A"}]'),
+        ('battery', 'Battery', 'power', '[{"key":"chemistry","type":"text"},{"key":"voltage","type":"number","unit":"V"}]'),
+        ('bench-power-supply', 'Bench power supply', 'power', '[{"key":"max_voltage","type":"number","unit":"V"},{"key":"max_current","type":"number","unit":"A"}]'),
+        ('pliers', 'Pliers', 'tools', '[{"key":"plier_type","type":"text"}]'),
+        ('side-cutters', 'Side cutters', 'tools', '[]'),
+        ('screwdriver', 'Screwdriver', 'tools', '[{"key":"drive_type","type":"text"},{"key":"size","type":"text"}]'),
+        ('soldering-iron', 'Soldering iron', 'tools', '[{"key":"power","type":"number","unit":"W"}]'),
+        ('multimeter', 'Multimeter', 'tools', '[]'),
+        ('screw', 'Screw', 'mechanical', '[{"key":"thread","type":"text"},{"key":"length","type":"number","unit":"mm"}]'),
+        ('nut', 'Nut', 'mechanical', '[{"key":"thread","type":"text"}]'),
+        ('washer', 'Washer', 'mechanical', '[{"key":"inner_diameter","type":"number","unit":"mm"}]'),
+        ('bearing', 'Bearing', 'mechanical', '[{"key":"inner_diameter","type":"number","unit":"mm"}]')
+) AS child(slug, name, parent_slug, attributes)
+JOIN item_types parent ON parent.slug = child.parent_slug;
+
+INSERT INTO item_type_aliases (item_type_id, alias)
+SELECT id, alias
+FROM item_types
+JOIN (VALUES ('microcontroller-board', 'Arduino board'), ('microcontroller-board', 'development board'), ('usb-cable', 'USB lead'), ('pliers', 'needle-nose pliers')) AS aliases(slug, alias)
+USING (slug);
