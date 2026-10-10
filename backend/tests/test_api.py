@@ -9,6 +9,7 @@ from app.main import cell_address, create_app
 
 TYPE_ID = UUID("123e4567-e89b-12d3-a456-426614174000")
 LOCATION_ID = UUID("123e4567-e89b-12d3-a456-426614174001")
+SECOND_LOCATION_ID = UUID("123e4567-e89b-12d3-a456-426614174002")
 
 
 class FakeConnection:
@@ -37,7 +38,7 @@ class FakeConnection:
         if "FROM item_types" in query:
             return 1 if value == TYPE_ID else None
         if "FROM location_cells" in query:
-            return 1 if value == LOCATION_ID else None
+            return 1 if value in {LOCATION_ID, SECOND_LOCATION_ID} else None
         if "FROM locations" in query:
             return 1 if value == LOCATION_ID else None
         return 1 if value in self.records and self.records[value]["kind"] == "ITEM" else None
@@ -56,6 +57,14 @@ class FakeConnection:
                 return None
             record["quantity"] += delta
             return {"inventory_record_id": record_id}
+        if "UPDATE inventory_records SET location_id" in query:
+            record_id, location_id = params
+            record = self.records.get(record_id)
+            kind = "ITEM" if "record_kind = 'ITEM'" in query else "ASSET"
+            if record is None or record["kind"] != kind:
+                return None
+            record["location_id"] = location_id
+            return {"id": record_id}
         if "WHERE assets.rfid_tag" in query:
             record = next((record for record in self.records.values() if record.get("rfid_tag") == params[0]), None)
             return self.detail(record) if record else None
@@ -119,3 +128,16 @@ def test_grid_addresses_use_excel_style_columns() -> None:
     assert cell_address(26, 7) == "Z7"
     assert cell_address(27, 4) == "AA4"
     assert cell_address(28, 7) == "AB7"
+
+
+def test_items_and_assets_can_move_between_storage_cells() -> None:
+    with client() as test_client:
+        item = test_client.post("/api/items", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "USB cable", "quantity": 1}).json()
+        moved_item = test_client.patch(f"/api/items/{item['id']}/location", json={"location_id": str(SECOND_LOCATION_ID)})
+        assert moved_item.status_code == 200
+        assert moved_item.json()["location_id"] == str(SECOND_LOCATION_ID)
+
+        asset = test_client.post("/api/assets", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "USB tester"}).json()
+        moved_asset = test_client.patch(f"/api/assets/{asset['id']}/location", json={"location_id": str(SECOND_LOCATION_ID)})
+        assert moved_asset.status_code == 200
+        assert moved_asset.json()["location_id"] == str(SECOND_LOCATION_ID)

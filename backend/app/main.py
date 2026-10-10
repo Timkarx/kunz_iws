@@ -146,6 +146,10 @@ class AdjustItemRequest(ApiModel):
         return value
 
 
+class MoveRecordRequest(ApiModel):
+    location_id: UUID
+
+
 def excel_column(x: int) -> str:
     label = ""
     while x:
@@ -228,6 +232,10 @@ def create_app(lifespan_context=lifespan) -> FastAPI:
         if await connection.fetchval("SELECT 1 FROM item_types WHERE id = $1", request.item_type_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item type not found")
         if await connection.fetchval("SELECT 1 FROM location_cells WHERE location_id = $1", request.location_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Storage cell not found")
+
+    async def validate_storage_cell(connection: Any, location_id: UUID) -> None:
+        if await connection.fetchval("SELECT 1 FROM location_cells WHERE location_id = $1", location_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Storage cell not found")
 
     @app.get("/api/healthz")
@@ -430,6 +438,34 @@ def create_app(lifespan_context=lifespan) -> FastAPI:
                 await connection.execute("UPDATE inventory_records SET updated_at = now() WHERE id = $1", item_id)
                 updated = await connection.fetchrow(f"SELECT {ITEM_COLUMNS} FROM inventory_records JOIN items ON items.inventory_record_id = inventory_records.id JOIN item_types ON item_types.id = inventory_records.item_type_id JOIN locations ON locations.id = inventory_records.location_id WHERE inventory_records.id = $1", item_id)
         return Item.model_validate(dict(updated))
+
+    @app.patch("/api/items/{item_id}/location", response_model=Item)
+    async def move_item(item_id: UUID, request: MoveRecordRequest, pool: Annotated[Any, Depends(app_pool)]) -> Item:
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await validate_storage_cell(connection, request.location_id)
+                moved = await connection.fetchrow("""
+                    UPDATE inventory_records SET location_id = $2, updated_at = now()
+                    WHERE id = $1 AND record_kind = 'ITEM' RETURNING id
+                """, item_id, request.location_id)
+                if moved is None:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
+                row = await connection.fetchrow(f"SELECT {ITEM_COLUMNS} FROM inventory_records JOIN items ON items.inventory_record_id = inventory_records.id JOIN item_types ON item_types.id = inventory_records.item_type_id JOIN locations ON locations.id = inventory_records.location_id WHERE inventory_records.id = $1", item_id)
+        return Item.model_validate(dict(row))
+
+    @app.patch("/api/assets/{asset_id}/location", response_model=Asset)
+    async def move_asset(asset_id: UUID, request: MoveRecordRequest, pool: Annotated[Any, Depends(app_pool)]) -> Asset:
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await validate_storage_cell(connection, request.location_id)
+                moved = await connection.fetchrow("""
+                    UPDATE inventory_records SET location_id = $2, updated_at = now()
+                    WHERE id = $1 AND record_kind = 'ASSET' RETURNING id
+                """, asset_id, request.location_id)
+                if moved is None:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+                row = await connection.fetchrow(f"SELECT {ASSET_COLUMNS} FROM inventory_records JOIN assets ON assets.inventory_record_id = inventory_records.id JOIN item_types ON item_types.id = inventory_records.item_type_id JOIN locations ON locations.id = inventory_records.location_id WHERE inventory_records.id = $1", asset_id)
+        return Asset.model_validate(dict(row))
 
     @app.get("/api/assets/by-rfid/{rfid_tag}", response_model=Asset)
     async def get_asset_by_rfid(rfid_tag: str, pool: Annotated[Any, Depends(app_pool)]) -> Asset:

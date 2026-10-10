@@ -25,6 +25,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --watc
 - `GET` and `POST /api/location-grids` list and create named storage grids.
 - `GET /api/location-grids/{id}/cells`, `PATCH /api/location-grids/{id}`, and `DELETE /api/location-grids/{id}` inspect and manage grid cells and dimensions.
 - `GET` and `POST /api/items` manage counted stock; `POST /api/items/{id}/adjustments` changes quantity.
+- `PATCH /api/items/{id}/location` and `PATCH /api/assets/{id}/location` move inventory to another storage cell.
 - `GET` and `POST /api/assets` manage individually identified assets.
 - `GET /api/assets/by-rfid/{rfid_tag}` retrieves an asset by RFID tag.
 - `GET /api/healthz` reports backend health.
