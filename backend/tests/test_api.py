@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.main import cell_address, create_app
 
 
 TYPE_ID = UUID("123e4567-e89b-12d3-a456-426614174000")
@@ -36,6 +36,8 @@ class FakeConnection:
     async def fetchval(self, query: str, value):
         if "FROM item_types" in query:
             return 1 if value == TYPE_ID else None
+        if "FROM location_cells" in query:
+            return 1 if value == LOCATION_ID else None
         if "FROM locations" in query:
             return 1 if value == LOCATION_ID else None
         return 1 if value in self.records and self.records[value]["kind"] == "ITEM" else None
@@ -110,3 +112,10 @@ def test_assets_allow_missing_rfid_and_support_rfid_lookup() -> None:
 
         tagged = test_client.post("/api/assets", json={"item_type_id": str(TYPE_ID), "location_id": str(LOCATION_ID), "label": "Tagged tester", "rfid_tag": "E200001"})
         assert test_client.get("/api/assets/by-rfid/E200001").json()["id"] == tagged.json()["id"]
+
+
+def test_grid_addresses_use_excel_style_columns() -> None:
+    assert cell_address(1, 4) == "A4"
+    assert cell_address(26, 7) == "Z7"
+    assert cell_address(27, 4) == "AA4"
+    assert cell_address(28, 7) == "AB7"

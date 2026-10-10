@@ -15,7 +15,7 @@ services:
       timeout: 5s
       retries: 10
     ports:
-      - "5432:5432"
+      - "5444:5432"
 
   backend:
     build:
@@ -40,7 +40,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "8080:8080"
+      - "8050:8050"
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
 

@@ -28,6 +28,24 @@ CREATE TABLE locations (
     CONSTRAINT locations_name_not_blank CHECK (btrim(name) <> '')
 );
 
+CREATE TABLE location_grids (
+    location_id UUID PRIMARY KEY REFERENCES locations(id) ON DELETE RESTRICT,
+    columns INTEGER NOT NULL,
+    rows INTEGER NOT NULL,
+    CONSTRAINT location_grids_columns_positive CHECK (columns > 0),
+    CONSTRAINT location_grids_rows_positive CHECK (rows > 0)
+);
+
+CREATE TABLE location_cells (
+    location_id UUID PRIMARY KEY REFERENCES locations(id) ON DELETE RESTRICT,
+    grid_location_id UUID NOT NULL REFERENCES location_grids(location_id) ON DELETE RESTRICT,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    CONSTRAINT location_cells_x_positive CHECK (x > 0),
+    CONSTRAINT location_cells_y_positive CHECK (y > 0),
+    CONSTRAINT location_cells_grid_coordinate_unique UNIQUE (grid_location_id, x, y)
+);
+
 CREATE SEQUENCE inventory_sku_sequence START WITH 1;
 
 CREATE TABLE inventory_records (
@@ -72,6 +90,7 @@ CREATE TABLE item_adjustments (
 
 CREATE INDEX idx_item_types_parent_id ON item_types(parent_id);
 CREATE INDEX idx_locations_parent_id ON locations(parent_id);
+CREATE INDEX idx_location_cells_grid_location_id ON location_cells(grid_location_id);
 CREATE INDEX idx_inventory_records_item_type_id ON inventory_records(item_type_id);
 CREATE INDEX idx_inventory_records_location_id ON inventory_records(location_id);
 CREATE INDEX idx_inventory_records_label ON inventory_records(label);

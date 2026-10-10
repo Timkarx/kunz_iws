@@ -9,7 +9,7 @@ map $frontend_mode $is_dev {
 }
 
 server {
-    listen 8080;
+    listen 8050;
     server_name _;
     root /usr/share/nginx/html;
     index index.html;
